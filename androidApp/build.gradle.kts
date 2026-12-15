@@ -10,8 +10,8 @@ android {
         libs.versions.android.compileSdk
             .get()
             .toInt()
-    // Compose 1.13 AARs require compile SDK 37.1.
-    compileSdkMinor = 1
+    // maplibre-compose 0.21 requires compile SDK 37.2.
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.inspiredandroid.betabase"
