@@ -16,14 +16,14 @@ kotlin {
     applyDefaultHierarchyTemplate()
     android {
         namespace = "com.inspiredandroid.betabase"
-        // Compose 1.13 AARs require compile SDK 37.1.
+        // maplibre-compose 0.21 requires compile SDK 37.2.
         compileSdk {
             version =
                 release(
                     libs.versions.android.compileSdk
                         .get()
                         .toInt(),
-                ) { minorApiLevel = 1 }
+                ) { minorApiLevel = 2 }
         }
         minSdk =
             libs.versions.android.minSdk
@@ -47,13 +47,11 @@ kotlin {
         }
     }
 
-    // Pin desktop bytecode to 21 so it matches the JDK used by compose.desktop
-    // run/jpackage (see javaHome below). Kotlin 2.4 defaults higher (JVM 25 /
-    // class file 69), which then fails at runtime on jdk-21 with
-    // UnsupportedClassVersionError.
+    // maplibre-compose's desktop engine needs Java 25 (the foreign function API), so desktop
+    // bytecode targets 25 and compose.desktop run/jpackage use a JDK 25 (see javaHome below).
     jvm("desktop") {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_21)
+            jvmTarget.set(JvmTarget.JVM_25)
         }
     }
 
@@ -106,6 +104,7 @@ kotlin {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
+            runtimeOnly(libs.maplibre.compose.runtime.android)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
@@ -114,14 +113,10 @@ kotlin {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutines.swing)
             implementation(libs.ktor.client.okhttp)
-            val maplibreJni =
-                libs.maplibre.native.bindings.jni
-                    .get()
-            runtimeOnly("${maplibreJni.module}:${maplibreJni.versionConstraint.requiredVersion}") {
-                capabilities {
-                    requireCapability("org.maplibre.compose:maplibre-native-bindings-jni-${detectMaplibreTarget()}")
-                }
-            }
+            // The map engine is native: one runtime artifact per OS, CPU and graphics API.
+            runtimeOnly(
+                "org.maplibre.compose:maplibre-compose-runtime-${detectMaplibreTarget()}:${libs.versions.maplibre.compose.get()}",
+            )
         }
         wasmJsMain.dependencies {
             implementation(libs.ktor.client.js)
@@ -143,13 +138,15 @@ composeCompiler {
 compose.desktop {
     application {
         mainClass = "com.inspiredandroid.betabase.MainKt"
+        // maplibre-compose calls its native map engine through Java's foreign function API.
+        jvmArgs += "--enable-native-access=ALL-UNNAMED"
 
         // jlink/jpackage need a vanilla JDK: the JetBrains Runtime that runs Gradle ships patched
         // modules whose hashes vanilla jlink rejects ("Hash of java.xml differs ... recorded in
-        // java.base"). Point packaging at a real JDK 21 — overridable via -PjlinkJdk=<path> for CI.
+        // java.base"). Point packaging at a real JDK 25 — overridable via -PjlinkJdk=<path> for CI.
         (findProperty("jlinkJdk") as String? ?: System.getenv("JLINK_JDK"))?.let { javaHome = it }
             ?: run {
-                val fallback = "/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home"
+                val fallback = "/Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home"
                 if (file(fallback).exists()) javaHome = fallback
             }
 
@@ -184,12 +181,12 @@ fun detectMaplibreTarget(): String {
         }
     val hostArch =
         when (val arch = System.getProperty("os.arch").lowercase()) {
-            "x86_64" -> "amd64"
-            "arm64" -> "aarch64"
+            "amd64", "x86_64" -> "x64"
+            "aarch64", "arm64" -> "arm64"
             else -> arch
         }
-    val renderer = if (hostOs == "macos") "metal" else "opengl"
-    return "$hostOs-$hostArch-$renderer"
+    val renderer = if (hostOs == "macos") "metal" else "vulkan"
+    return "$renderer-$hostOs-$hostArch"
 }
 
 spotless {
